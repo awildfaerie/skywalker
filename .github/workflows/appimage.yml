@@ -31,11 +31,6 @@ jobs:
             qt_host: linux
             qt_arch: linux_gcc_64
             qt_dir: gcc_64
-          - runner: ubuntu-24.04-arm
-            arch: aarch64
-            qt_host: linux_arm64
-            qt_arch: linux_gcc_arm64
-            qt_dir: gcc_arm64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
     steps:
@@ -193,8 +188,7 @@ jobs:
           suffix=""
           if [ "$BUILD_TYPE" = debug ]; then suffix="-debug"; fi
           x86="artifacts/Skywalker-x86_64${suffix}.AppImage"
-          arm="artifacts/Skywalker-aarch64${suffix}.AppImage"
-          test -s "$x86" && test -s "$arm"
+          test -s "$x86"
           existing=$(git ls-remote --tags origin "refs/tags/$RELEASE_TAG")
           if [ -n "$existing" ]; then
             git fetch --no-tags origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
@@ -211,4 +205,4 @@ jobs:
           else
             gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --draft --title "$RELEASE_TAG"
           fi
-          gh release upload "$RELEASE_TAG" "$x86" "$arm"
+          gh release upload "$RELEASE_TAG" "$x86"
