@@ -1,0 +1,155 @@
+name: Build AppImage
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: Build configuration
+        type: choice
+        options: [release, debug]
+        default: release
+        required: true
+      release_tag:
+        description: Draft release tag (created at the selected commit if absent)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+            qt_host: linux
+            qt_arch: linux_gcc_64
+            qt_dir: gcc_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+            qt_host: linux_arm64
+            qt_arch: linux_gcc_arm64
+            qt_dir: gcc_arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build python3-venv p7zip-full \
+            extra-cmake-modules libsecret-1-dev libssl-dev libgl1-mesa-dev \
+            libxkbcommon-x11-0 libxcb-cursor0 libxcb-xinerama0 \
+            libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 \
+            libdbus-1-dev
+      - name: Install Qt 6.8.3
+        env:
+          QT_HOST: ${{ matrix.qt_host }}
+          QT_ARCH: ${{ matrix.qt_arch }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/aqt"
+          "$RUNNER_TEMP/aqt/bin/pip" install 'aqtinstall==3.3.0'
+          "$RUNNER_TEMP/aqt/bin/aqt" install-qt "$QT_HOST" desktop 6.8.3 "$QT_ARCH" \
+            --outputdir "$RUNNER_TEMP/Qt" \
+            --modules qtmultimedia qthttpserver qtwebview qtwebengine \
+              qtwebchannel qtpositioning qtserialport qtshadertools qtwebsockets
+      - name: Build QtKeychain against the selected Qt
+        env:
+          QT_DIR: ${{ runner.temp }}/Qt/6.8.3/${{ matrix.qt_dir }}
+        run: |
+          git clone https://github.com/frankosterfeld/qtkeychain.git "$RUNNER_TEMP/qtkeychain"
+          git -C "$RUNNER_TEMP/qtkeychain" checkout --detach ad7344c45a86a4f66cbafc4b081b5f7b876cb0b7
+          cmake -S "$RUNNER_TEMP/qtkeychain" -B "$RUNNER_TEMP/qtkeychain-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$QT_DIR" \
+            -DCMAKE_INSTALL_PREFIX="$QT_DIR" -DBUILD_WITH_QT6=ON \
+            -DBUILD_TRANSLATIONS=OFF -DBUILD_TESTING=OFF
+          cmake --build "$RUNNER_TEMP/qtkeychain-build" --parallel 2
+          cmake --install "$RUNNER_TEMP/qtkeychain-build"
+      - name: Build and package
+        env:
+          QT_DIR: ${{ runner.temp }}/Qt/6.8.3/${{ matrix.qt_dir }}
+          BUILD_TYPE: ${{ inputs.build_type }}
+          ARCH: ${{ matrix.arch }}
+          GIPHY_API_KEY: ${{ secrets.GIPHY_API_KEY }}
+          KLIPY_API_KEY: ${{ secrets.KLIPY_API_KEY }}
+        run: |
+          export PATH="$QT_DIR/bin:$PATH"
+          export CMAKE_PREFIX_PATH="$QT_DIR"
+          export LD_LIBRARY_PATH="$QT_DIR/lib"
+          if [ -z "$GIPHY_API_KEY" ] || [ -z "$KLIPY_API_KEY" ]; then
+            echo "::warning::GIPHY_API_KEY or KLIPY_API_KEY is unset; the corresponding integration will not work."
+          fi
+          cmake_args=""
+          if [ "$BUILD_TYPE" = release ]; then cmake_args="-DENABLE_ASAN=OFF"; fi
+          make -C appimage tools ARCH="$ARCH"
+          make -C appimage "$BUILD_TYPE" ARCH="$ARCH" QMAKE="$QT_DIR/bin/qmake" \
+            JOBS=2 CMAKE_ARGS="$cmake_args"
+          python3 appimage/check-glibc.py appimage/AppDir 2.39
+          suffix=""
+          if [ "$BUILD_TYPE" = debug ]; then suffix="-debug"; fi
+          image="$GITHUB_WORKSPACE/appimage/Skywalker-${ARCH}${suffix}.AppImage"
+          python3 appimage/check-glibc.py "$image" 2.39
+          mkdir -p "$RUNNER_TEMP/image-check"
+          cd "$RUNNER_TEMP/image-check"
+          "$image" --appimage-extract usr/plugins/webview/libqtwebview_webengine.so
+          test -s squashfs-root/usr/plugins/webview/libqtwebview_webengine.so
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: appimage-${{ matrix.arch }}-${{ inputs.build_type }}
+          path: appimage/Skywalker-${{ matrix.arch }}*.AppImage
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Create or update draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          BUILD_TYPE: ${{ inputs.build_type }}
+        run: |
+          set -eu
+          git check-ref-format "refs/tags/$RELEASE_TAG"
+          case "$RELEASE_TAG" in
+            -*) echo "Release tag must not begin with '-'" >&2; exit 1 ;;
+          esac
+          suffix=""
+          if [ "$BUILD_TYPE" = debug ]; then suffix="-debug"; fi
+          x86="artifacts/Skywalker-x86_64${suffix}.AppImage"
+          arm="artifacts/Skywalker-aarch64${suffix}.AppImage"
+          test -s "$x86" && test -s "$arm"
+          existing=$(git ls-remote --tags origin "refs/tags/$RELEASE_TAG")
+          if [ -n "$existing" ]; then
+            git fetch --no-tags origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
+            test "$(git rev-parse "refs/tags/$RELEASE_TAG^{}")" = "$GITHUB_SHA" || {
+              echo "Release tag points to a different commit" >&2
+              exit 1
+            }
+          fi
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = true || {
+              echo "Refusing to modify a published release" >&2
+              exit 1
+            }
+          else
+            gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --draft --title "$RELEASE_TAG"
+          fi
+          gh release upload "$RELEASE_TAG" "$x86" "$arm"

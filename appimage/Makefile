@@ -8,15 +8,19 @@ APPDIR := $(HERE)/AppDir
 JOBS ?= 2
 QMAKE ?= /usr/bin/qmake6
 NO_STRIP ?= 1
+CMAKE_ARGS ?=
+ARCH ?= $(shell uname -m)
+QT_INSTALL_PLUGINS := $(shell $(QMAKE) -query QT_INSTALL_PLUGINS 2>/dev/null)
+QT_WEBVIEW_PLUGIN := $(QT_INSTALL_PLUGINS)/webview/libqtwebview_webengine.so
 
 DEBUG_BUILD_DIR := $(HERE)/build
 RELEASE_BUILD_DIR := $(HERE)/build-release
-DEBUG_IMAGE := Skywalker-x86_64-debug.AppImage
-RELEASE_IMAGE := Skywalker-x86_64.AppImage
+DEBUG_IMAGE := Skywalker-$(ARCH)-debug.AppImage
+RELEASE_IMAGE := Skywalker-$(ARCH).AppImage
 
 METAINFO := eu.thereforeiam.skywalker.metainfo.xml
-LINUXDEPLOY := linuxdeploy-x86_64.AppImage
-QT_PLUGIN := linuxdeploy-plugin-qt-x86_64.AppImage
+LINUXDEPLOY := linuxdeploy-$(ARCH).AppImage
+QT_PLUGIN := linuxdeploy-plugin-qt-$(ARCH).AppImage
 LINUXDEPLOY_URL := https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/$(LINUXDEPLOY)
 QT_PLUGIN_URL := https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/$(QT_PLUGIN)
 
@@ -25,17 +29,20 @@ export APPIMAGE_EXTRACT_AND_RUN ?= 1
 
 # $(1): build dir, $(2): build type
 define build
-	test -f $(1)/build.ninja || cmake -S $(ROOT) -B $(1) -G Ninja -DCMAKE_BUILD_TYPE=$(2)
+	test -f $(1)/build.ninja || cmake -S $(ROOT) -B $(1) -G Ninja -DCMAKE_BUILD_TYPE=$(2) $(CMAKE_ARGS)
 	cmake --build $(1) --parallel $(JOBS)
 endef
 
 # $(1): build dir, $(2): output file name
 define package
+	test -r "$(QT_WEBVIEW_PLUGIN)" || { echo "Qt WebView backend not found: $(QT_WEBVIEW_PLUGIN)" >&2; exit 1; }
 	rm -rf $(APPDIR)
 	mkdir -p $(APPDIR)/usr/bin $(APPDIR)/usr/lib
 	cp $(1)/appskywalker $(APPDIR)/usr/bin/
 	cp $(1)/skywalker/liblibskywalker.so $(APPDIR)/usr/lib/
 	cp $(1)/atproto/lib/liblibatproto.so $(APPDIR)/usr/lib/
+	mkdir -p $(APPDIR)/usr/plugins/webview
+	cp "$(QT_WEBVIEW_PLUGIN)" $(APPDIR)/usr/plugins/webview/
 	mkdir -p $(APPDIR)/usr/share/metainfo
 	cp $(HERE)/$(METAINFO) $(APPDIR)/usr/share/metainfo/
 	cd $(HERE) && NO_STRIP=$(NO_STRIP) QMAKE=$(QMAKE) \

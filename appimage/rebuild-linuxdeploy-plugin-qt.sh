@@ -2,8 +2,9 @@
 set -eu
 
 APPIMAGE_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-LINUXDEPLOY_IMAGE="$APPIMAGE_DIR/linuxdeploy-x86_64.AppImage"
-QT_PLUGIN_IMAGE="$APPIMAGE_DIR/linuxdeploy-plugin-qt-x86_64.AppImage"
+ARCH=${ARCH:-$(uname -m)}
+LINUXDEPLOY_IMAGE="$APPIMAGE_DIR/linuxdeploy-$ARCH.AppImage"
+QT_PLUGIN_IMAGE="$APPIMAGE_DIR/linuxdeploy-plugin-qt-$ARCH.AppImage"
 
 for image in "$LINUXDEPLOY_IMAGE" "$QT_PLUGIN_IMAGE"; do
   if [ ! -x "$image" ]; then
@@ -35,7 +36,7 @@ if [ "$("$PATCHER" --version)" != "patchelf 0.19.1" ]; then
 fi
 
 cp "$PATCHER" "$QT_PLUGIN_ROOT/usr/bin/patchelf"
-OUTPUT="$WORK_DIR/linuxdeploy-plugin-qt-x86_64.AppImage"
+OUTPUT="$WORK_DIR/linuxdeploy-plugin-qt-$ARCH.AppImage"
 LDAI_OUTPUT="$OUTPUT" NO_STRIP=1 \
   "$LINUXDEPLOY_ROOT/usr/bin/linuxdeploy" \
     --appdir "$QT_PLUGIN_ROOT" \
