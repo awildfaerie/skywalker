@@ -43,6 +43,8 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
+      - name: Apply atproto build fix
+        run: git -C atproto apply "$GITHUB_WORKSPACE/appimage/patches/atproto-unordered-set.patch"
       - name: Install build dependencies
         run: |
           sudo apt-get update
