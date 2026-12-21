@@ -43,11 +43,6 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
-      - name: Apply atproto build fix
-        run: |
-          git -C atproto apply \
-            "$GITHUB_WORKSPACE/appimage/patches/atproto-unordered-set.patch" \
-            "$GITHUB_WORKSPACE/appimage/patches/atproto-qjsondocument.patch"
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -55,22 +50,26 @@ jobs:
             build-essential cmake ninja-build python3-venv p7zip-full \
             extra-cmake-modules libsecret-1-dev libssl-dev libgl1-mesa-dev \
             libxkbcommon-x11-0 libxcb-cursor0 libxcb-xinerama0 \
-            libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 \
-            libdbus-1-dev
-      - name: Install Qt 6.8.3
+            libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 \
+            libdbus-1-dev libfontconfig1 libfreetype6 file \
+            libasound2t64 libnspr4 libnss3 libpulse0 libxcomposite1 libxdamage1 \
+            libxfixes3 libxkbfile1 libxrandr2 libxtst6
+      - name: Install Qt 6.11.1
         env:
           QT_HOST: ${{ matrix.qt_host }}
           QT_ARCH: ${{ matrix.qt_arch }}
         run: |
           python3 -m venv "$RUNNER_TEMP/aqt"
           "$RUNNER_TEMP/aqt/bin/pip" install 'aqtinstall==3.3.0'
-          "$RUNNER_TEMP/aqt/bin/aqt" install-qt "$QT_HOST" desktop 6.8.3 "$QT_ARCH" \
+          "$RUNNER_TEMP/aqt/bin/aqt" install-qt "$QT_HOST" desktop 6.11.1 "$QT_ARCH" \
             --outputdir "$RUNNER_TEMP/Qt" \
             --modules qtmultimedia qthttpserver qtwebview qtwebengine \
               qtwebchannel qtpositioning qtserialport qtshadertools qtwebsockets
+          "$RUNNER_TEMP/aqt/bin/aqt" install-qt "$QT_HOST" desktop 6.11.1 "$QT_ARCH" \
+            --outputdir "$RUNNER_TEMP/QtImageFormats" --noarchives --modules qtimageformats
       - name: Build QtKeychain against the selected Qt
         env:
-          QT_DIR: ${{ runner.temp }}/Qt/6.8.3/${{ matrix.qt_dir }}
+          QT_DIR: ${{ runner.temp }}/Qt/6.11.1/${{ matrix.qt_dir }}
         run: |
           git clone https://github.com/frankosterfeld/qtkeychain.git "$RUNNER_TEMP/qtkeychain"
           git -C "$RUNNER_TEMP/qtkeychain" checkout --detach ad7344c45a86a4f66cbafc4b081b5f7b876cb0b7
@@ -82,7 +81,7 @@ jobs:
           cmake --install "$RUNNER_TEMP/qtkeychain-build"
       - name: Build and package
         env:
-          QT_DIR: ${{ runner.temp }}/Qt/6.8.3/${{ matrix.qt_dir }}
+          QT_DIR: ${{ runner.temp }}/Qt/6.11.1/${{ matrix.qt_dir }}
           BUILD_TYPE: ${{ inputs.build_type || 'release' }}
           ARCH: ${{ matrix.arch }}
           GIPHY_API_KEY: ${{ secrets.GIPHY_API_KEY }}
@@ -98,6 +97,7 @@ jobs:
           if [ "$BUILD_TYPE" = release ]; then cmake_args="-DENABLE_ASAN=OFF"; fi
           make -C appimage tools ARCH="$ARCH"
           make -C appimage "$BUILD_TYPE" ARCH="$ARCH" QMAKE="$QT_DIR/bin/qmake" \
+            QT_WEBP_PLUGIN="$RUNNER_TEMP/QtImageFormats/6.11.1/${{ matrix.qt_dir }}/plugins/imageformats/libqwebp.so" \
             JOBS=2 CMAKE_ARGS="$cmake_args"
           python3 appimage/check-glibc.py appimage/AppDir 2.39
           suffix=""
@@ -108,6 +108,56 @@ jobs:
           cd "$RUNNER_TEMP/image-check"
           "$image" --appimage-extract usr/plugins/webview/libqtwebview_webengine.so
           test -s squashfs-root/usr/plugins/webview/libqtwebview_webengine.so
+          "$image" --appimage-extract usr/plugins/imageformats/libqwebp.so
+          test -s squashfs-root/usr/plugins/imageformats/libqwebp.so
+          "$image" --appimage-extract usr/plugins/multimedia/libffmpegmediaplugin.so
+          test -s squashfs-root/usr/plugins/multimedia/libffmpegmediaplugin.so
+          for lib in libavcodec libavformat libavutil libswresample libswscale; do
+            soname=$(readelf --dynamic squashfs-root/usr/plugins/multimedia/libffmpegmediaplugin.so |
+              sed -n "s/.*Shared library: \[$lib\(\.so\.[^]]*\)\].*/$lib\1/p")
+            test -n "$soname" || { echo "Missing FFmpeg dependency in plugin: $lib" >&2; exit 1; }
+            "$image" --appimage-extract "usr/lib/$soname"
+            test -s "squashfs-root/usr/lib/$soname"
+          done
+          "$image" --appimage-extract usr/lib/libssl.so.3
+          test -s squashfs-root/usr/lib/libssl.so.3
+          "$image" --appimage-extract usr/lib/libcrypto.so.3
+          test -s squashfs-root/usr/lib/libcrypto.so.3
+          "$image" --appimage-extract AppRun
+          "$image" --appimage-extract usr/libexec/skywalker-host-tools/xdg-open
+          test -x squashfs-root/usr/libexec/skywalker-host-tools/xdg-open
+          mkdir -p "$RUNNER_TEMP/link-check/app/usr/bin" \
+            "$RUNNER_TEMP/link-check/app/usr/libexec/skywalker-host-tools" \
+            "$RUNNER_TEMP/link-check/host"
+          cp squashfs-root/AppRun "$RUNNER_TEMP/link-check/app/AppRun"
+          cp squashfs-root/usr/libexec/skywalker-host-tools/xdg-open \
+            "$RUNNER_TEMP/link-check/app/usr/libexec/skywalker-host-tools/xdg-open"
+          cat > "$RUNNER_TEMP/link-check/app/usr/bin/appskywalker" <<'EOF'
+          #!/bin/sh
+          exec xdg-open 'https://example.test/a?x=1&y=two%20words'
+          EOF
+          cat > "$RUNNER_TEMP/link-check/host/xdg-open" <<'EOF'
+          #!/bin/sh
+          set -eu
+          test "$#" -eq 1
+          test "$1" = 'https://example.test/a?x=1&y=two%20words'
+          test "$PATH" = "$EXPECTED_PATH"
+          test "$LD_LIBRARY_PATH" = /host/lib
+          test "$QT_PLUGIN_PATH" = /host/plugins
+          test "$QML_IMPORT_PATH" = /host/qml
+          test -z "${QT_QPA_PLATFORM+x}"
+          test -z "${QT_QPA_PLATFORM_PLUGIN_PATH+x}"
+          test -z "${QT_QPA_PLATFORMTHEME+x}"
+          test -z "${QML2_IMPORT_PATH+x}"
+          test -z "${SKYWALKER_HOST_PATH+x}"
+          EOF
+          chmod +x "$RUNNER_TEMP/link-check/app/AppRun" \
+            "$RUNNER_TEMP/link-check/app/usr/bin/appskywalker" \
+            "$RUNNER_TEMP/link-check/host/xdg-open"
+          host_path="$RUNNER_TEMP/link-check/host:/usr/bin:/bin"
+          env -i HOME="$RUNNER_TEMP" PATH="$host_path" EXPECTED_PATH="$host_path" \
+            LD_LIBRARY_PATH=/host/lib QT_PLUGIN_PATH=/host/plugins QML_IMPORT_PATH=/host/qml \
+            APPDIR="$RUNNER_TEMP/link-check/app" "$RUNNER_TEMP/link-check/app/AppRun"
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:

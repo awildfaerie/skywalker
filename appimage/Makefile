@@ -12,6 +12,10 @@ CMAKE_ARGS ?=
 ARCH ?= $(shell uname -m)
 QT_INSTALL_PLUGINS := $(shell $(QMAKE) -query QT_INSTALL_PLUGINS 2>/dev/null)
 QT_WEBVIEW_PLUGIN := $(QT_INSTALL_PLUGINS)/webview/libqtwebview_webengine.so
+QT_WEBP_PLUGIN ?= $(QT_INSTALL_PLUGINS)/imageformats/libqwebp.so
+QT_MULTIMEDIA_PLUGIN := $(QT_INSTALL_PLUGINS)/multimedia/libffmpegmediaplugin.so
+OPENSSL_SSL_LIB ?= $(shell $(CC) -print-file-name=libssl.so.3)
+OPENSSL_CRYPTO_LIB ?= $(shell $(CC) -print-file-name=libcrypto.so.3)
 
 DEBUG_BUILD_DIR := $(HERE)/build
 RELEASE_BUILD_DIR := $(HERE)/build-release
@@ -36,13 +40,25 @@ endef
 # $(1): build dir, $(2): output file name
 define package
 	test -r "$(QT_WEBVIEW_PLUGIN)" || { echo "Qt WebView backend not found: $(QT_WEBVIEW_PLUGIN)" >&2; exit 1; }
+	test -r "$(QT_WEBP_PLUGIN)" || { echo "Qt WebP image plugin not found: $(QT_WEBP_PLUGIN)" >&2; exit 1; }
+	test -r "$(QT_MULTIMEDIA_PLUGIN)" || { echo "Qt FFmpeg multimedia plugin not found: $(QT_MULTIMEDIA_PLUGIN)" >&2; exit 1; }
+	test -r "$(OPENSSL_SSL_LIB)" || { echo "OpenSSL library not found: $(OPENSSL_SSL_LIB)" >&2; exit 1; }
+	test -r "$(OPENSSL_CRYPTO_LIB)" || { echo "OpenSSL crypto library not found: $(OPENSSL_CRYPTO_LIB)" >&2; exit 1; }
 	rm -rf $(APPDIR)
 	mkdir -p $(APPDIR)/usr/bin $(APPDIR)/usr/lib
 	cp $(1)/appskywalker $(APPDIR)/usr/bin/
 	cp $(1)/skywalker/liblibskywalker.so $(APPDIR)/usr/lib/
 	cp $(1)/atproto/lib/liblibatproto.so $(APPDIR)/usr/lib/
+	cp -L "$(OPENSSL_SSL_LIB)" $(APPDIR)/usr/lib/libssl.so.3
+	cp -L "$(OPENSSL_CRYPTO_LIB)" $(APPDIR)/usr/lib/libcrypto.so.3
 	mkdir -p $(APPDIR)/usr/plugins/webview
 	cp "$(QT_WEBVIEW_PLUGIN)" $(APPDIR)/usr/plugins/webview/
+	mkdir -p $(APPDIR)/usr/plugins/imageformats
+	cp "$(QT_WEBP_PLUGIN)" $(APPDIR)/usr/plugins/imageformats/
+	mkdir -p $(APPDIR)/usr/plugins/multimedia
+	cp "$(QT_MULTIMEDIA_PLUGIN)" $(APPDIR)/usr/plugins/multimedia/
+	mkdir -p $(APPDIR)/usr/libexec/skywalker-host-tools
+	install -m 755 $(HERE)/host-xdg-open $(APPDIR)/usr/libexec/skywalker-host-tools/xdg-open
 	mkdir -p $(APPDIR)/usr/share/metainfo
 	cp $(HERE)/$(METAINFO) $(APPDIR)/usr/share/metainfo/
 	cd $(HERE) && NO_STRIP=$(NO_STRIP) QMAKE=$(QMAKE) \
@@ -50,6 +66,7 @@ define package
 		./$(LINUXDEPLOY) \
 			--appdir AppDir \
 			--executable AppDir/usr/bin/appskywalker \
+			--library "$(QT_MULTIMEDIA_PLUGIN)" \
 			--custom-apprun AppRun \
 			--desktop-file skywalker.desktop \
 			--icon-file ../images/skywalker.png \
