@@ -1,6 +1,9 @@
 name: Build AppImage
 
 on:
+  push:
+    branches:
+      - appimage-build-pipeline
   workflow_dispatch:
     inputs:
       build_type:
@@ -75,7 +78,7 @@ jobs:
       - name: Build and package
         env:
           QT_DIR: ${{ runner.temp }}/Qt/6.8.3/${{ matrix.qt_dir }}
-          BUILD_TYPE: ${{ inputs.build_type }}
+          BUILD_TYPE: ${{ inputs.build_type || 'release' }}
           ARCH: ${{ matrix.arch }}
           GIPHY_API_KEY: ${{ secrets.GIPHY_API_KEY }}
           KLIPY_API_KEY: ${{ secrets.KLIPY_API_KEY }}
@@ -103,11 +106,12 @@ jobs:
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: appimage-${{ matrix.arch }}-${{ inputs.build_type }}
+          name: appimage-${{ matrix.arch }}-${{ inputs.build_type || 'release' }}
           path: appimage/Skywalker-${{ matrix.arch }}*.AppImage
           if-no-files-found: error
 
   publish:
+    if: github.event_name == 'workflow_dispatch'
     needs: build
     runs-on: ubuntu-24.04
     permissions:
